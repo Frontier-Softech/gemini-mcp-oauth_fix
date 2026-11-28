@@ -8,8 +8,14 @@ from frappe.oauth import OAuthWebRequestValidator as V
 _orig_authenticate_client = V.authenticate_client
 
 
-def _basic_creds(request):
-	scheme, _, creds = (request.headers.get("Authorization") or "").partition(" ")
+_OAUTH_PATHS = (
+	"/api/method/frappe.integrations.oauth2.get_token",
+	"/api/method/frappe.integrations.oauth2.revoke_token",
+)
+
+
+def _basic_creds(header):
+	scheme, _, creds = (header or "").partition(" ")
 	if scheme.lower() != "basic":
 		return None
 	try:
@@ -22,7 +28,7 @@ def _basic_creds(request):
 def _authenticate_client(self, request, *args, **kwargs):
 	# ponytail: v16 ignores HTTP Basic at /token; drop once upstream fix reaches v16
 	if not request.client_id:
-		creds = _basic_creds(request)
+		creds = frappe.flags.mcp_basic_creds
 		if creds is False:
 			return False
 		if creds:
@@ -56,4 +62,13 @@ V.confirm_redirect_uri = _confirm_redirect_uri
 
 
 def apply():
-	pass  # patch is applied on import
+	"""before_request: runs before frappe.auth.validate_auth, which would treat the
+	OAuth client's Basic credentials as an API key and reject the request with 401."""
+	req = frappe.request
+	if req.path not in _OAUTH_PATHS:
+		return
+	creds = _basic_creds(req.environ.get("HTTP_AUTHORIZATION"))
+	if creds is None:
+		return
+	frappe.flags.mcp_basic_creds = creds
+	req.environ.pop("HTTP_AUTHORIZATION")  # headers are a live view of environ
