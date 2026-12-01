@@ -56,7 +56,20 @@ def _confirm_redirect_uri(self, client_id, code, redirect_uri, client, *args, **
 	return redirect_uri in _uris(client_id)
 
 
+_orig_validate_scopes = V.validate_scopes
+
+
+def _validate_scopes(self, client_id, scopes, client, request, *args, **kwargs):
+	# v16 advertises scope "mcp" but dynamic registration without a scope stores "all",
+	# so Gemini's scope=mcp request fails with invalid_scope. An mcp token is narrower
+	# (MCP endpoint only), so any registered client may ask for it.
+	if list(scopes) == ["mcp"]:
+		return True
+	return _orig_validate_scopes(self, client_id, scopes, client, request, *args, **kwargs)
+
+
 V.authenticate_client = _authenticate_client
+V.validate_scopes = _validate_scopes
 V.validate_redirect_uri = _validate_redirect_uri
 V.confirm_redirect_uri = _confirm_redirect_uri
 

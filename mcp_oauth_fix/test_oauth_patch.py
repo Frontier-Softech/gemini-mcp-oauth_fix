@@ -33,6 +33,10 @@ def test():
 	with patch.object(p.frappe.db, "get_value", return_value=row):
 		assert p._validate_redirect_uri(None, "c", "https://b/y", None)
 		assert not p._validate_redirect_uri(None, "c", "https://evil/y", None)
+	with patch.object(p, "_orig_validate_scopes", return_value=False):
+		assert p._validate_scopes(None, "c", ["mcp"], None, None)
+		assert not p._validate_scopes(None, "c", ["mcp", "all"], None, None)
+		assert not p._validate_scopes(None, "c", ["openid"], None, None)
 	print("ok")
 
 
