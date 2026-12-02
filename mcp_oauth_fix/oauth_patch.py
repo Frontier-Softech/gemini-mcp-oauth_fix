@@ -68,6 +68,24 @@ def _validate_scopes(self, client_id, scopes, client, request, *args, **kwargs):
 	return _orig_validate_scopes(self, client_id, scopes, client, request, *args, **kwargs)
 
 
+_orig_validate_bearer_token = V.validate_bearer_token
+
+
+def _validate_bearer_token(self, token, scopes, request):
+	# Same reason as _validate_scopes: the stored client scope is "all", so v16's
+	# `scope in client_scopes` check rejects every mcp token at use time.
+	if list(scopes) != ["mcp"]:
+		return _orig_validate_bearer_token(self, token, scopes, request)
+	t = frappe.db.get_value("OAuth Bearer Token", token, ["user", "expiration_time", "status"], as_dict=True)
+	if not (t and t.status != "Revoked" and frappe.utils.now_datetime() < t.expiration_time):
+		return False
+	if not frappe.db.exists("User", {"name": t.user, "enabled": 1}):
+		return False
+	request.user = t.user
+	return True
+
+
+V.validate_bearer_token = _validate_bearer_token
 V.authenticate_client = _authenticate_client
 V.validate_scopes = _validate_scopes
 V.validate_redirect_uri = _validate_redirect_uri
@@ -85,3 +103,13 @@ def apply():
 		return
 	frappe.flags.mcp_basic_creds = creds
 	req.environ.pop("HTTP_AUTHORIZATION")  # headers are a live view of environ
+
+
+def fix_resource_metadata(response, request):
+	"""after_request: v16 points the 401 at root metadata whose `resource` != the MCP URL;
+	strict clients (Gemini) reject that. Use the path-specific metadata (RFC 9728 3.1)."""
+	h = response.headers.get("WWW-Authenticate")
+	if response.status_code == 401 and h and request.path.startswith("/api/v2/mcp"):
+		response.headers["WWW-Authenticate"] = h.replace(
+			"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource" + request.path
+		)

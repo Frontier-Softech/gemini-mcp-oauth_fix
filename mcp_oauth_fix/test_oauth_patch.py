@@ -37,6 +37,20 @@ def test():
 		assert p._validate_scopes(None, "c", ["mcp"], None, None)
 		assert not p._validate_scopes(None, "c", ["mcp", "all"], None, None)
 		assert not p._validate_scopes(None, "c", ["openid"], None, None)
+	from datetime import timedelta
+	t = SimpleNamespace(user="u", status="Active", expiration_time=p.frappe.utils.now_datetime() + timedelta(hours=1))
+	with patch.object(p.frappe.db, "get_value", return_value=t), patch.object(p.frappe.db, "exists", return_value=True):
+		req = _req()
+		assert p._validate_bearer_token(None, "tok", ["mcp"], req) and req.user == "u"
+		t.status = "Revoked"
+		assert not p._validate_bearer_token(None, "tok", ["mcp"], _req())
+	from werkzeug.wrappers import Response
+	r = Response(status=401, headers={"WWW-Authenticate": 'Bearer resource_metadata="https://h/.well-known/oauth-protected-resource"'})
+	p.fix_resource_metadata(r, SimpleNamespace(path="/api/v2/mcp"))
+	assert r.headers["WWW-Authenticate"].endswith('oauth-protected-resource/api/v2/mcp"')
+	r = Response(status=401, headers={"WWW-Authenticate": "x/.well-known/oauth-protected-resource"})
+	p.fix_resource_metadata(r, SimpleNamespace(path="/api/method/ping"))
+	assert r.headers["WWW-Authenticate"].endswith("resource")  # other routes untouched
 	print("ok")
 
 
